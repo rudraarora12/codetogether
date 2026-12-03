@@ -1,0 +1,8 @@
+.git
+.env*
+node_modules
+dist
+server/storage
+server/sandboxes
+server/temp
+*.log
