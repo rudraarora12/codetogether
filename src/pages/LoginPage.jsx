@@ -84,7 +84,7 @@ export default function LoginPage() {
         <h2 className="mt-6 text-2xl font-bold tracking-tight text-white">
           Sign in to your workspace
         </h2>
-        {hostedBeta && <p className="mt-2 text-sm text-gray-400">Sign in with your approved beta email.</p>}
+        {hostedBeta && <p className="mt-2 text-sm text-gray-400">Sign in with your verified email.</p>}
         <p className="mt-2 text-xs text-gray-400">
           Or{' '}
           <Link to="/signup" state={{ returnTo }} className="text-cyan-400 hover:text-cyan-300 font-medium">

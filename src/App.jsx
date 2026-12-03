@@ -25,7 +25,7 @@ function HostedGate({ children }) {
       if (!controller.signal.aborted) setSession({
         userId,
         approved: response.ok,
-        message: response.status === 401 ? 'This email must be verified and approved for the private beta.'
+        message: response.status === 401 ? 'Sign in again with a verified email that has access to this site.'
           : 'The beta server is unavailable. Reload to try again.'
       });
     }).catch(() => {

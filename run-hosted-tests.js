@@ -30,7 +30,7 @@ function token(email, uid, extra = {}) {
   return signed + '.' + sign('sha256', Buffer.from(signed), privateKey).toString('base64url');
 }
 
-async function start() {
+async function start({ restrictEmails = true } = {}) {
   const reservation = net.createServer();
   await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
   const port = reservation.address().port;
@@ -38,7 +38,7 @@ async function start() {
   const env = {
     ...process.env, NODE_ENV: 'production', PORT: String(port),
     CODETOGETHER_STORAGE_DIR: volume, FIREBASE_PROJECT_ID: projectId,
-    FRONTEND_URL: frontend, BETA_ALLOWED_EMAILS: 'owner@example.test,guest@example.test',
+    FRONTEND_URL: frontend, BETA_ALLOWED_EMAILS: restrictEmails ? 'owner@example.test,guest@example.test' : '',
     FIXTURE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' })
   };
   delete env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -147,6 +147,17 @@ try {
   assert.equal(restored.status, 200);
   assert.equal((await restored.json()).content, 'Welcome');
   console.log('Hosted beta passed: signature and account checks, room access over HTTP and WebSocket, invites, disabled execution, and membership and files after restart.');
+
+  await stop();
+  origin = await start({ restrictEmails: false });
+  const newUser = token('new-user@example.test', 'new-user');
+  assert.equal((await call('/session', newUser)).status, 200);
+  assert.equal((await call('/session', token('new-user@example.test', 'new-user', { email_verified: false }))).status, 401);
+  assert.equal((await call(endpoint, newUser)).status, 404);
+  assert.equal((await call('/rooms/project', newUser, { files: [{ path: 'index.html', content: '<p>New room</p>' }] })).status, 201);
+  assert.equal((await call(endpoint + '/join', newUser, { token: invite.token })).status, 200);
+  assert.equal((await call(endpoint, newUser)).status, 200);
+  console.log('Open signup passed: a new verified account can create a room and needs an invite to access another room.');
 } finally {
   await stop();
   const target = realpathSync(fixture);

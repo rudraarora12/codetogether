@@ -94,7 +94,7 @@ export default function InviteModal({ isOpen, onClose, roomId, roomName, collabo
       <div className="space-y-4 text-sm">
         <p className="text-gray-300">
           Share the link to <strong className="text-white">{roomName}</strong>. {hostedBeta
-            ? 'Teammates sign in with an approved beta email. Links expire after seven days.'
+            ? 'Teammates sign in with a verified email. Links expire after seven days.'
             : 'Teammates open it, enter their name, and join this room.'}
         </p>
 

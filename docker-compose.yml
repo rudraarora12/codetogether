@@ -12,7 +12,7 @@ services:
       CODETOGETHER_STORAGE_DIR: /app/server/storage
       FRONTEND_URL: ${FRONTEND_URL:?Set the hosted HTTPS frontend origin}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set the Firebase project ID}
-      BETA_ALLOWED_EMAILS: ${BETA_ALLOWED_EMAILS:?Set approved Firebase email addresses}
+      BETA_ALLOWED_EMAILS: ${BETA_ALLOWED_EMAILS:-}
     volumes:
       - codetogether-storage:/app/server/storage
 

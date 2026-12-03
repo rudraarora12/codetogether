@@ -3,7 +3,7 @@ import { auth } from './firebase';
 
 export async function getHostedToken() {
   if (!hostedBeta) return null;
-  if (!auth?.currentUser) throw new Error('Sign in with your approved beta account.');
+  if (!auth?.currentUser) throw new Error('Sign in to your CodeTogether account.');
   return auth.currentUser.getIdToken();
 }
 

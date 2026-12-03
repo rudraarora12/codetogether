@@ -135,7 +135,7 @@ async function requireIdentity(req, res, next) {
   if (!hosted) return next();
   const token = req.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
   req.actor = await access.identify(token);
-  if (!req.actor) return res.status(401).json({ error: 'Sign in with a verified account approved for the beta.' });
+  if (!req.actor) return res.status(401).json({ error: 'Sign in with a verified account that has access to this site.' });
   next();
 }
 
@@ -147,7 +147,7 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 io.use(async (socket, next) => {
   if (!hosted) return next();
   socket.data.actor = await access.identify(socket.handshake.auth?.token);
-  next(socket.data.actor ? undefined : new Error('Sign in with a verified account approved for the beta.'));
+  next(socket.data.actor ? undefined : new Error('Sign in with a verified account that has access to this site.'));
 });
 
 // Connect to MongoDB Atlas (if MONGODB_URI is provided in environment)

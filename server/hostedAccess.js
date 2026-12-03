@@ -11,8 +11,8 @@ const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
 export function createHostedAccess(storageDir, rooms) {
   const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
   const allowedEmails = new Set((process.env.BETA_ALLOWED_EMAILS ?? '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean));
-  if (hosted && (!projectId || !allowedEmails.size || Object.hasOwn(process.env, 'FIREBASE_AUTH_EMULATOR_HOST'))) {
-    throw new Error('Hosted beta requires FIREBASE_PROJECT_ID and BETA_ALLOWED_EMAILS and cannot use the Firebase Auth emulator.');
+  if (hosted && (!projectId || Object.hasOwn(process.env, 'FIREBASE_AUTH_EMULATOR_HOST'))) {
+    throw new Error('Hosted CodeTogether requires FIREBASE_PROJECT_ID and cannot use the Firebase Auth emulator.');
   }
   const auth = hosted ? getAuth(initializeApp({ projectId })) : null;
   const accessFile = path.join(storageDir, 'room-access.json');
@@ -25,7 +25,8 @@ export function createHostedAccess(storageDir, rooms) {
     if (typeof token !== 'string' || token.length > 8192 || !token) return null;
     let claims;
     try { claims = await auth.verifyIdToken(token); } catch { return null; }
-    if (!claims.email_verified || typeof claims.email !== 'string' || !allowedEmails.has(claims.email.toLowerCase())) return null;
+    if (!claims.email_verified || typeof claims.email !== 'string') return null;
+    if (allowedEmails.size && !allowedEmails.has(claims.email.toLowerCase())) return null;
     return {
       id: claims.uid,
       name: (typeof claims.name === 'string' && claims.name || claims.email.split('@')[0]).slice(0, 120),
