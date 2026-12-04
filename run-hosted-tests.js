@@ -94,11 +94,20 @@ try {
     "jwt.UrlKeyFetcher.prototype.fetchPublicKeys = async () => ({ fixture: process.env.FIXTURE_PUBLIC_KEY });",
     "const fetchImpl = globalThis.fetch;",
     "globalThis.fetch = (url, init) => {",
-    "  if (url !== 'https://generativelanguage.googleapis.com/v1beta/interactions') return fetchImpl(url, init);",
+    "  if (!url.startsWith('https://generativelanguage.googleapis.com/v1beta/')) return fetchImpl(url, init);",
     "  const body = JSON.parse(init.body);",
+    "  if (url.endsWith('/models/gemini-3.5-flash-lite:generateContent')) {",
+    "    const input = JSON.parse(body.contents[0].parts[0].text);",
+    "    if (input.request !== 'Try the fallback' || !body.generationConfig.responseJsonSchema || body.tools) throw Error('Invalid fallback request');",
+    "    const result = { kind: 'answer', message: 'Fallback review completed.', references: [input.files[0].path], edits: [] };",
+    "    return Promise.resolve(Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(result) }] } }] }));",
+    "  }",
+    "  if (!url.endsWith('/interactions')) throw Error('Unexpected Gemini endpoint');",
     "  const { mode, request, files } = JSON.parse(body.input);",
     "  if (body.store !== false || body.tools || !body.system_instruction || body.model !== 'gemini-3.5-flash-lite' || init.headers['x-goog-api-key'] !== 'fixture-gemini-key') throw Error('Invalid provider request');",
     "  if (files.some(file => !['index.html', 'shared.txt'].includes(file.path))) throw Error('Unexpected file in context');",
+    "  if (request === 'Try the fallback') return Promise.resolve(new Response(null, { status: 503 }));",
+    "  if (request === 'Reject backend credentials') return Promise.resolve(new Response(null, { status: 403 }));",
     "  const result = request === 'Unrelated question' ? { kind: 'off_topic', message: 'Hidden answer', references: [], edits: [] }",
     "    : mode === 'ask' ? { kind: 'answer', message: 'This page contains a paragraph.', references: ['index.html'], edits: [] }",
     "    : { kind: 'edit', message: 'Append a full stop.', references: [], edits: files.map(file => ({ path: file.path, before: file.content, after: file.content + '.' })) };",
@@ -168,6 +177,13 @@ try {
   assert.equal(participants[0].isOwner, false);
   assert.equal((await call(endpoint + '/files', guest, { path: 'shared.txt', content: 'Welcome' })).status, 201);
   assert.equal((await call(endpoint + '/download', guest)).status, 200);
+
+  const recovered = await call(assistant, guest, { ...ask, prompt: 'Try the fallback' });
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(await recovered.json(), { message: 'Fallback review completed.', references: ['index.html'] });
+  const rejectedProvider = await call(assistant, guest, { ...ask, prompt: 'Reject backend credentials' });
+  assert.equal(rejectedProvider.status, 503);
+  assert.match((await rejectedProvider.json()).error, /Render API key/);
 
   assert.equal((await call(assistant, owner, { ...ask, paths: ['.env.local'] })).status, 400);
   assert.deepEqual(await (await call(assistant, owner, ask)).json(), {

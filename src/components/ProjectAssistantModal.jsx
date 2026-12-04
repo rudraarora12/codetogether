@@ -19,11 +19,16 @@ export default function ProjectAssistantModal({ onClose }) {
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
   const request = useRef(null);
+  const feedback = useRef(null);
   const paths = selection.filter(path => available.some(file => file.path === path));
   const instruction = prompt.trim();
   const endpoint = `${getApiBaseUrl()}/rooms/${encodeURIComponent(roomId)}/assistant`;
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    if (error || result) feedback.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error, result]);
 
   async function send(action, payload) {
     if (request.current) return;
@@ -144,10 +149,10 @@ export default function ProjectAssistantModal({ onClose }) {
         </form>
       </div>
 
-      {pending && <p role="status" className="text-sm text-gray-300">{pending === 'apply' ? 'Applying changes…' : 'Reading selected project files…'}</p>}
-      {error && <p role="alert" className="rounded-lg border border-neutral-600 p-3 text-sm text-white">{error}</p>}
+      {pending && <p role="status" className="text-sm text-gray-300">{pending === 'apply' ? 'Applying changes…' : 'Waiting for Gemini to review the selected files…'}</p>}
+      {error && <p ref={feedback} role="alert" className="rounded-lg border border-neutral-600 p-3 text-sm text-white">{error}</p>}
       {result && (
-        <section aria-label="AI response" className="space-y-3 rounded-xl border border-neutral-700 bg-black p-3">
+        <section ref={error ? null : feedback} aria-label="AI response" className="space-y-3 rounded-xl border border-neutral-700 bg-black p-3">
           <p role="status" className="whitespace-pre-wrap break-words text-sm text-white">{result.message}</p>
           {result.references && <p className="break-all font-mono text-xs text-gray-300">{result.references.join(' · ')}</p>}
           {result.edits?.map(edit => (
