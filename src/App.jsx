@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -15,10 +15,12 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 function RequireHostedSignIn({ children }) {
   const { user, loading } = useAuth();
   const location = useLocation();
+  const returnTo = location.pathname + location.search;
+  const redirectState = useMemo(() => ({ returnTo }), [returnTo]);
 
   if (!hostedBeta) return children;
   if (loading) return <p className="p-8" role="status">Checking sign-in…</p>;
-  if (!user?.isFirebase) return <Navigate to="/login" replace state={{ returnTo: location.pathname + location.search }} />;
+  if (!user?.isFirebase) return <Navigate to="/login" replace state={redirectState} />;
   return children;
 }
 
@@ -47,6 +49,8 @@ function AnimatedRoutes() {
       flushSync(() => setDisplayedLocation(location));
       window.scrollTo(0, 0);
     });
+    // The browser can skip the animation when another navigation supersedes it.
+    transition.current.ready.catch(() => {});
 
     return () => { cancelled = true; };
   }, [location, displayedLocation]);

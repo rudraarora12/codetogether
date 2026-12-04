@@ -4,6 +4,16 @@ import react from '@vitejs/plugin-react';
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep lazy pages' shared imports separate from the script that mounts React.
+        manualChunks: {
+          'app-shell': ['./src/App.jsx']
+        }
+      }
+    }
+  },
   server: {
     port: 5173,
     host: '0.0.0.0',
