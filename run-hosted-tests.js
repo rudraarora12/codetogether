@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { io } from 'socket.io-client';
+import * as Y from 'yjs';
 
 const workspace = realpathSync(process.cwd());
 const fixture = mkdtempSync(path.join(workspace, '.hosted-check-'));
@@ -39,7 +40,8 @@ async function start({ restrictEmails = true } = {}) {
     ...process.env, NODE_ENV: 'production', PORT: String(port),
     CODETOGETHER_STORAGE_DIR: volume, FIREBASE_PROJECT_ID: projectId,
     FRONTEND_URL: frontend, BETA_ALLOWED_EMAILS: restrictEmails ? 'owner@example.test,guest@example.test' : '',
-    FIXTURE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' })
+    FIXTURE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' }),
+    GEMINI_API_KEY: 'fixture-gemini-key', GEMINI_MODEL: ''
   };
   delete env.FIREBASE_AUTH_EMULATOR_HOST;
   backend = spawn(process.execPath, ['--import', pathToFileURL(path.join(fixture, 'keys.mjs')).href, 'server/server.js'], {
@@ -48,7 +50,7 @@ async function start({ restrictEmails = true } = {}) {
   let errorOutput = '';
   backend.stderr.on('data', data => { errorOutput += data; });
   const origin = 'http://127.0.0.1:' + port;
-  for (let attempt = 0; attempt < 120; attempt++) {
+  for (let attempt = 0; attempt < 340; attempt++) {
     try {
       if ((await fetch(origin + '/api/health', { signal: AbortSignal.timeout(500) })).ok) return origin;
     } catch {}
@@ -66,10 +68,19 @@ async function stop() {
   await stopped;
 }
 
-function once(socket, event) {
+function once(socket, event, matches = () => true) {
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(Error('Timed out waiting for ' + event)), 5000);
-    socket.once(event, data => { clearTimeout(timeout); resolve(data); });
+    const timeout = setTimeout(() => {
+      socket.off(event, receive);
+      reject(Error('Timed out waiting for ' + event));
+    }, 5000);
+    function receive(data) {
+      if (!matches(data)) return;
+      clearTimeout(timeout);
+      socket.off(event, receive);
+      resolve(data);
+    }
+    socket.on(event, receive);
   });
 }
 
@@ -80,9 +91,22 @@ try {
     "import path from 'node:path';",
     "const require = createRequire(import.meta.url);",
     "const jwt = require(path.join(path.dirname(require.resolve('firebase-admin/app')), '../utils/jwt.js'));",
-    "jwt.UrlKeyFetcher.prototype.fetchPublicKeys = async () => ({ fixture: process.env.FIXTURE_PUBLIC_KEY });"
+    "jwt.UrlKeyFetcher.prototype.fetchPublicKeys = async () => ({ fixture: process.env.FIXTURE_PUBLIC_KEY });",
+    "const fetchImpl = globalThis.fetch;",
+    "globalThis.fetch = (url, init) => {",
+    "  if (url !== 'https://generativelanguage.googleapis.com/v1beta/interactions') return fetchImpl(url, init);",
+    "  const body = JSON.parse(init.body);",
+    "  const { mode, request, files } = JSON.parse(body.input);",
+    "  if (body.store !== false || body.tools || !body.system_instruction || body.model !== 'gemini-3.5-flash-lite' || init.headers['x-goog-api-key'] !== 'fixture-gemini-key') throw Error('Invalid provider request');",
+    "  if (files.some(file => !['index.html', 'shared.txt'].includes(file.path))) throw Error('Unexpected file in context');",
+    "  const result = request === 'Unrelated question' ? { kind: 'off_topic', message: 'Hidden answer', references: [], edits: [] }",
+    "    : mode === 'ask' ? { kind: 'answer', message: 'This page contains a paragraph.', references: ['index.html'], edits: [] }",
+    "    : { kind: 'edit', message: 'Append a full stop.', references: [], edits: files.map(file => ({ path: file.path, before: file.content, after: file.content + '.' })) };",
+    "  return Promise.resolve(Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(result) }] }] }));",
+    "};"
   ].join('\n'));
   let origin = await start();
+  assert.equal((await (await fetch(origin + '/api/health')).json()).projectAIConfigured, true);
   const owner = token('owner@example.test', 'owner');
   const guest = token('guest@example.test', 'guest');
   const call = (endpoint, bearer, body, method = body === undefined ? 'GET' : 'POST') => fetch(origin + '/api' + endpoint, {
@@ -107,7 +131,11 @@ try {
   assert.notEqual(room.roomId, 'caller-chosen');
   assert.equal(room.room.owner.id, 'owner');
   const endpoint = '/rooms/' + room.roomId;
+  const assistant = endpoint + '/assistant';
+  const ask = { mode: 'ask', prompt: 'What does index.html display?', paths: ['index.html'] };
   assert.equal((await call(endpoint + '/file-content?path=index.html')).status, 401);
+  assert.equal((await call(assistant, null, ask)).status, 401);
+  assert.equal((await call(assistant, guest, ask)).status, 404);
   for (const action of ['/file-content?path=index.html', '/file-history?path=index.html', '/download']) {
     assert.equal((await call(endpoint + action, guest)).status, 404);
   }
@@ -141,11 +169,62 @@ try {
   assert.equal((await call(endpoint + '/files', guest, { path: 'shared.txt', content: 'Welcome' })).status, 201);
   assert.equal((await call(endpoint + '/download', guest)).status, 200);
 
+  assert.equal((await call(assistant, owner, { ...ask, paths: ['.env.local'] })).status, 400);
+  assert.deepEqual(await (await call(assistant, owner, ask)).json(), {
+    message: 'This page contains a paragraph.', references: ['index.html']
+  });
+  assert.deepEqual(await (await call(assistant, owner, { ...ask, prompt: 'Unrelated question' })).json(), {
+    message: 'I can help with the selected files in this project room.'
+  });
+  const edit = { mode: 'edit', prompt: 'Append a full stop.', paths: ['index.html', 'shared.txt'] };
+  const proposal = await (await call(assistant, owner, edit)).json();
+  assert.ok(proposal.proposalId);
+  assert.equal(proposal.edits.length, 2);
+  assert.equal((await (await call(endpoint + '/file-content?path=shared.txt', owner)).json()).content, 'Welcome');
+  assert.equal((await call(assistant + '/apply', guest, { proposalId: proposal.proposalId })).status, 404);
+
+  const guestDoc = new Y.Doc();
+  const synced = once(socket, 'yjs:sync-step-2');
+  socket.emit('yjs:sync-step-1', { fileId: 'shared.txt', stateVector: Y.encodeStateVector(guestDoc) });
+  const { diff, generation } = await synced;
+  Y.applyUpdate(guestDoc, new Uint8Array(diff));
+  const live = once(socket, 'yjs:update', update => update.fileId === 'shared.txt');
+  assert.deepEqual(await (await call(assistant + '/apply', owner, { proposalId: proposal.proposalId })).json(), {
+    paths: ['index.html', 'shared.txt']
+  });
+  Y.applyUpdate(guestDoc, new Uint8Array((await live).update));
+  assert.equal(guestDoc.getText('monaco').toString(), 'Welcome.');
+  assert.equal((await call(assistant + '/apply', owner, { proposalId: proposal.proposalId })).status, 404);
+  const pendingProposal = await (await call(assistant, owner, edit)).json();
+  assert.ok(pendingProposal.proposalId);
+  const versionBeforeGuest = Y.encodeStateVector(guestDoc);
+  guestDoc.getText('monaco').insert('Welcome.'.length, ' Guest edit');
+  socket.emit('yjs:update', { fileId: 'shared.txt', generation, update: Y.encodeStateAsUpdate(guestDoc, versionBeforeGuest) });
+  let content;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    content = (await (await call(endpoint + '/file-content?path=shared.txt', owner)).json()).content;
+    if (content === 'Welcome. Guest edit') break;
+    await delay(50);
+  }
+  assert.equal(content, 'Welcome. Guest edit');
+  assert.equal((await call(assistant + '/apply', owner, { proposalId: pendingProposal.proposalId })).status, 409);
+  assert.equal((await (await call(endpoint + '/file-content?path=index.html', owner)).json()).content, '<p>Private project</p>.');
+  const { versions } = await (await call(endpoint + '/file-history?path=shared.txt', owner)).json();
+  assert.ok(versions.some(version => version.author.id === 'owner'));
+  guestDoc.destroy();
+  console.log('Project AI passed with a simulated provider: room membership, project-only context, preview, live sync, history, and stale multi-file edit rejection.');
+
+  // Windows can terminate the fixture immediately, before the debounced save has run.
+  const savedFile = path.join(volume, 'rooms', room.roomId, 'files', 'shared.txt');
+  for (let attempt = 0; attempt < 100 && readFileSync(savedFile, 'utf8') !== content; attempt++) {
+    await delay(50);
+  }
+  assert.equal(readFileSync(savedFile, 'utf8'), content);
   await stop();
   origin = await start();
   const restored = await call(endpoint + '/file-content?path=shared.txt', guest);
   assert.equal(restored.status, 200);
-  assert.equal((await restored.json()).content, 'Welcome');
+  assert.equal((await restored.json()).content, 'Welcome. Guest edit');
   console.log('Hosted beta passed: signature and account checks, room access over HTTP and WebSocket, invites, disabled execution, and membership and files after restart.');
 
   await stop();

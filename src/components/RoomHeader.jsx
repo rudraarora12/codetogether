@@ -24,7 +24,7 @@ import { useRoom } from '../context/RoomContext';
 import { hostedBeta } from '../services/config';
 import { showToast } from './Toast';
 
-export default function RoomHeader({ onOpenInvite, onOpenSettings, onOpenHistory }) {
+export default function RoomHeader({ onOpenInvite, onOpenSettings, onOpenHistory, onOpenAssistant }) {
   const { 
     roomId, 
     roomName,
@@ -176,6 +176,16 @@ export default function RoomHeader({ onOpenInvite, onOpenSettings, onOpenHistory
         >
           <History className="w-4 h-4" />
           <span>History</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAssistant}
+          className="action-secondary room-invite-button"
+          aria-label="Project AI"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Project AI</span>
         </button>
 
         {/* Dedicated RUN / STOP PROJECT Button */}

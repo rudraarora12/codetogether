@@ -15,6 +15,7 @@ RUN npm ci --omit=dev
 
 # Copy application source code
 COPY server ./server
+COPY src/services/assistantFiles.js ./src/services/assistantFiles.js
 
 # Create non-root user and persistent storage directories
 RUN mkdir -p /app/server/storage /app/server/sandboxes \

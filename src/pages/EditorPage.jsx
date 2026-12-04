@@ -13,6 +13,7 @@ import PreviewPanel from '../components/PreviewPanel';
 import InviteModal from '../components/InviteModal';
 import SettingsModal from '../components/SettingsModal';
 import FileHistoryModal from '../components/FileHistoryModal';
+import ProjectAssistantModal from '../components/ProjectAssistantModal';
 import { getBackendUrl, hostedBeta } from '../services/config';
 import { apiFetch } from '../services/apiFetch';
 
@@ -33,6 +34,7 @@ function FullProjectEditorWorkspace() {
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   useEffect(() => {
     const handleHistoryShortcut = event => {
@@ -63,6 +65,7 @@ function FullProjectEditorWorkspace() {
         onOpenInvite={() => setIsInviteOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenHistory={() => setIsHistoryOpen(true)}
+        onOpenAssistant={() => setIsAssistantOpen(true)}
       />
 
       {/* 2. Main Collaborative IDE Body */}
@@ -131,6 +134,7 @@ function FullProjectEditorWorkspace() {
         roomId={roomId}
         fileId={activeFileId}
       />
+      {isAssistantOpen && <ProjectAssistantModal onClose={() => setIsAssistantOpen(false)} />}
     </div>
   );
 }

@@ -15,6 +15,8 @@ import { randomBytes } from 'node:crypto';
 import { createHostedAccess, hosted } from './hostedAccess.js';
 import { storageDir as STORAGE_DIR } from './storageConfig.js';
 import { createFileHistory } from './fileHistory.js';
+import { AssistantError, createRoomAssistant } from './roomAssistant.js';
+import { ASSISTANT_FILE_BYTES, isAssistantFile } from '../src/services/assistantFiles.js';
 
 import {
   connectDatabase,
@@ -28,6 +30,7 @@ import {
 
 import {
   storeProjectFiles,
+  getRoomProjectDir,
   getFlatFileList,
   readProjectFile,
   writeProjectFile,
@@ -255,6 +258,57 @@ function scheduleFileAutoSave(roomId, fileId) {
   }, 250);
   fileSaveDebouncers.set(key, { roomId, fileId, timer });
 }
+
+function publishFileChange(roomId, actor, fileId, doc, update, before, after, sender) {
+  const audience = sender ? sender.to(roomId) : io.to(roomId);
+  audience.emit('yjs:update', { fileId, generation: doc.guid, update });
+  scheduleFileAutoSave(roomId, fileId);
+  try {
+    fileHistory.record(roomId, fileId, {
+      id: String(actor.id).slice(0, 120),
+      name: String(actor.name).slice(0, 120)
+    }, before, after);
+  } catch (error) {
+    console.warn('[File history] Could not record edit:', error.message);
+  }
+}
+
+const assistant = createRoomAssistant({
+  readFile(roomId, fileId) {
+    if (!roomsStore.has(roomId) || !isAssistantFile(fileId)) {
+      throw new AssistantError(404, 'Project file is unavailable.');
+    }
+    try {
+      const root = fs.realpathSync(getRoomProjectDir(roomId));
+      const filename = path.join(root, fileId);
+      const stats = fs.statSync(filename);
+      if (!stats.isFile() || fs.realpathSync(filename) !== filename) {
+        throw new AssistantError(400, 'Select a regular file from this project.');
+      }
+      if (stats.size > ASSISTANT_FILE_BYTES) throw new AssistantError(400, 'Each AI file must be 24 KB or smaller.');
+      const doc = getOrCreateFileDoc(roomId, fileId);
+      const content = doc.getText('monaco').toString();
+      if (Buffer.byteLength(content) > ASSISTANT_FILE_BYTES ||
+          /\u0000|-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(content)) {
+        throw new AssistantError(400, 'This file exceeds the AI limit or contains unsupported data.');
+      }
+      return { doc, content };
+    } catch (error) {
+      if (error instanceof AssistantError) throw error;
+      throw new AssistantError(404, 'A selected project file is unavailable. Refresh the file selection.');
+    }
+  },
+  publishEdit(roomId, actor, { path: fileId, doc, content, index, before, after }) {
+    const yText = doc.getText('monaco');
+    const vector = Y.encodeStateVector(doc);
+    doc.transact(() => {
+      if (before.length) yText.delete(index, before.length);
+      if (after.length) yText.insert(index, after);
+    });
+    publishFileChange(roomId, actor, fileId, doc, Y.encodeStateAsUpdate(doc, vector), content, yText.toString());
+  }
+});
+
 // Connected Room Participants: roomId -> Map<socketId, { user, activeFileId, joinedAt }>
 const roomParticipants = new Map();
 
@@ -272,6 +326,8 @@ app.get(['/api/health', '/health'], (req, res) => {
     uptime: process.uptime(),
     database: getDatabaseStatus(),
     activeRooms: roomsStore.size,
+    projectAIConfigured: assistant.configured,
+    ...(process.env.RENDER_GIT_COMMIT && { revision: process.env.RENDER_GIT_COMMIT.slice(0, 12) }),
     environment: process.env.NODE_ENV || 'development',
     timestamp: new Date().toISOString()
   });
@@ -475,6 +531,43 @@ app.post('/api/rooms/:roomId/join', (req, res) => {
 app.use('/api/rooms/:roomId', (req, res, next) => {
   if (!access.canAccess(req.params.roomId, req.actor)) return res.status(404).json({ error: 'Room not found.' });
   next();
+});
+
+function requireAssistantAccess(req, res, next) {
+  if (!roomsStore.has(req.params.roomId)) return res.status(404).json({ error: 'Room not found.' });
+  if (!hosted) {
+    const isLoopback = value => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(value);
+    const forwarded = req.get('X-CodeTogether-Client-Address');
+    const origin = req.get('Origin');
+    if (!isLoopback(req.socket.remoteAddress) || (forwarded && !isLoopback(forwarded)) ||
+        (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(origin))) {
+      return res.status(403).json({ error: 'Open CodeTogether on localhost to use Project AI in local mode.' });
+    }
+  }
+  req.assistantActor = req.actor ?? { id: 'local', name: 'Local user' };
+  next();
+}
+
+app.post('/api/rooms/:roomId/assistant', requireAssistantAccess, async (req, res, next) => {
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
+  try {
+    const result = await assistant.suggest(req.params.roomId, req.assistantActor.id, req.body ?? {}, controller.signal);
+    if (!controller.signal.aborted) res.json(result);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    if (error instanceof AssistantError) return res.status(error.status).json({ error: error.message });
+    next(error);
+  }
+});
+
+app.post('/api/rooms/:roomId/assistant/apply', requireAssistantAccess, (req, res, next) => {
+  try {
+    res.json(assistant.apply(req.params.roomId, req.assistantActor, req.body?.proposalId));
+  } catch (error) {
+    if (error instanceof AssistantError) return res.status(error.status).json({ error: error.message });
+    next(error);
+  }
 });
 
 app.post('/api/rooms/:roomId/invites', (req, res) => {
@@ -930,16 +1023,7 @@ io.on('connection', (socket) => {
         doc.off('update', markChanged);
       }
       if (!changed) return;
-      socket.to(currentRoomId).emit('yjs:update', { fileId, generation: doc.guid, update: bytes });
-      scheduleFileAutoSave(currentRoomId, fileId);
-      try {
-        fileHistory.record(currentRoomId, fileId, {
-          id: String(currentUser.id).slice(0, 120),
-          name: String(currentUser.name).slice(0, 120)
-        }, before, yText.toString());
-      } catch (error) {
-        console.warn('[File history] Could not record edit:', error.message);
-      }
+      publishFileChange(currentRoomId, currentUser, fileId, doc, bytes, before, yText.toString(), socket);
     } catch (error) {
       console.warn('[Yjs] Could not apply file update:', fileId, error.message);
     }
