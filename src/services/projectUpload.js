@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 
 export const DEFAULT_IGNORED_DIRS = [
   'node_modules',
@@ -336,6 +335,7 @@ export async function processZipUpload(zipFile, options = {}) {
   const ignoredPatterns = options.ignoredPatterns || DEFAULT_IGNORED_DIRS;
   const allowSecrets = options.allowSecrets ?? false;
 
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const loadedZip = await zip.loadAsync(zipFile);
 

@@ -114,8 +114,8 @@ export default function DashboardPage() {
 
   const currentDirectory = directory?.history === recentRooms ? directory : null;
   const isLoading = recentRooms.length > 0 && !currentDirectory;
-  const savedOnly = currentDirectory?.error;
-  const rooms = savedOnly ? recentRooms : currentDirectory?.rooms ?? [];
+  const savedOnly = isLoading || currentDirectory?.error;
+  const rooms = currentDirectory && !currentDirectory.error ? currentDirectory.rooms : recentRooms;
   const stacks = new Map(rooms.map(room => [
     room.projectType || room.language,
     room.projectTypeName || room.primaryLanguage || room.language
@@ -188,14 +188,15 @@ export default function DashboardPage() {
           </div>
 
           {/* Rooms Grid */}
-          {savedOnly && (
+          {currentDirectory?.error && (
             <p role="status" className="rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-300">
               The room server is unavailable. Showing this browser’s saved history.
             </p>
           )}
-          {isLoading ? (
-            <p role="status" className="py-8 text-sm text-gray-400">Loading room status…</p>
-          ) : filteredRooms.length === 0 ? (
+          {isLoading && (
+            <p role="status" className="text-sm text-gray-400">Showing saved rooms while live status loads…</p>
+          )}
+          {filteredRooms.length === 0 ? (
             <div className="p-12 text-center border border-dashed border-gray-800 rounded-2xl bg-[#0d0d0d]/40 space-y-3">
               <FolderOpen className="w-10 h-10 text-cyan-400 mx-auto" />
               <p className="text-sm text-gray-300 font-medium">
@@ -247,7 +248,7 @@ export default function DashboardPage() {
                   <div className="pt-3 border-t border-gray-800/60 flex items-center justify-between text-xs">
                     <div className="flex items-center space-x-2 text-[11px] text-gray-400">
                       <Users className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>{savedOnly ? 'Status unavailable' : `${room.collaboratorsCount} online`}</span>
+                      <span>{savedOnly ? (isLoading ? 'Checking status…' : 'Status unavailable') : `${room.collaboratorsCount} online`}</span>
                     </div>
 
                     <span className="font-medium text-gray-300">Open workspace</span>
