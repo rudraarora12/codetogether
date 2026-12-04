@@ -7,6 +7,8 @@ import { ASSISTANT_FILE_BYTES, ASSISTANT_FILE_LIMIT, ASSISTANT_REQUEST_LENGTH, i
 import Modal from './Modal';
 import { showToast } from './Toast';
 
+const REVIEW_REQUEST = 'Review the selected project files. Summarize what they do and flag any concrete issues supported by the code. Cite the relevant file paths.';
+
 export default function ProjectAssistantModal({ onClose }) {
   const { roomId, files, activeFileId, openFile } = useRoom();
   const available = files.filter(file => isAssistantFile(file.path) && file.size <= ASSISTANT_FILE_BYTES);
@@ -18,6 +20,7 @@ export default function ProjectAssistantModal({ onClose }) {
   const [error, setError] = useState('');
   const request = useRef(null);
   const paths = selection.filter(path => available.some(file => file.path === path));
+  const instruction = prompt.trim();
   const endpoint = `${getApiBaseUrl()}/rooms/${encodeURIComponent(roomId)}/assistant`;
 
   useEffect(() => () => request.current?.abort(), []);
@@ -62,9 +65,9 @@ export default function ProjectAssistantModal({ onClose }) {
   }
 
   function start(mode) {
-    if (!paths.length || !prompt.trim()) return;
+    if (!paths.length || (mode === 'edit' && !instruction)) return;
     setResult(null);
-    send(mode, { mode, prompt, paths });
+    send(mode, { mode, prompt: instruction || REVIEW_REQUEST, paths });
   }
 
   const matches = available.filter(file => file.path.toLowerCase().includes(query.trim().toLowerCase()));
@@ -75,6 +78,11 @@ export default function ProjectAssistantModal({ onClose }) {
         <fieldset disabled={Boolean(pending)} className="min-w-0 space-y-2">
           <legend className="text-sm font-semibold text-white">Project files</legend>
           <p className="text-xs text-gray-300">{paths.length} of {ASSISTANT_FILE_LIMIT} selected</p>
+          {paths.length > 0 && (
+            <ul aria-label="Selected project files" className="max-h-24 space-y-1 overflow-y-auto rounded-lg border border-neutral-800 px-2 py-1.5">
+              {paths.map(path => <li key={path} className="break-all font-mono text-xs text-gray-200">{path}</li>)}
+            </ul>
+          )}
           <input
             aria-label="Filter project files"
             placeholder="Find a file"
@@ -106,6 +114,7 @@ export default function ProjectAssistantModal({ onClose }) {
           <label htmlFor="assistant-request" className="text-sm font-semibold text-white">What should AI do?</label>
           <textarea
             id="assistant-request"
+            aria-describedby="assistant-request-help"
             autoFocus
             rows={4}
             maxLength={ASSISTANT_REQUEST_LENGTH}
@@ -115,10 +124,20 @@ export default function ProjectAssistantModal({ onClose }) {
             placeholder="Example: Add an empty-state message to Dashboard.jsx."
             className="w-full resize-y rounded-lg border border-neutral-700 bg-black px-3 py-2 text-sm text-white"
           />
+          <p id="assistant-request-help" className="text-xs text-gray-300">
+            Leave blank for a quick review. Describe a change to preview edits.
+          </p>
           <p className="text-xs text-gray-300">Your request and the selected file contents will be sent to Gemini. Select files you’re allowed to share.</p>
           <div className="flex flex-wrap justify-end gap-2">
-            <button type="button" className="action-secondary" disabled={Boolean(pending) || !paths.length || !prompt.trim()} onClick={() => start('ask')}>Ask about files</button>
-            <button type="submit" className="action-primary" disabled={Boolean(pending) || !paths.length || !prompt.trim()}>
+            <button
+              type="button"
+              className={instruction ? 'action-secondary disabled:pointer-events-none disabled:opacity-50' : 'action-primary'}
+              disabled={Boolean(pending) || !paths.length}
+              onClick={() => start('ask')}
+            >
+              {instruction ? 'Ask about files' : 'Review selected files'}
+            </button>
+            <button type="submit" className="action-primary" disabled={Boolean(pending) || !paths.length || !instruction}>
               <Sparkles size={15} /> Suggest edits
             </button>
           </div>
