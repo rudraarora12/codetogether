@@ -133,7 +133,10 @@ try {
 
   const created = await call('/rooms/project', owner, {
     name: 'Hosted check', roomId: 'caller-chosen', user: { id: 'fake-owner' },
-    files: [{ path: 'index.html', content: '<p>Private project</p>' }]
+    files: [
+      { path: 'index.html', content: '<p>Private project</p>' },
+      { path: 'frontend/jobs.js', content: "import { jobs } from './jobs-data.js';\nfetch('/api/jobs');" }
+    ]
   });
   assert.equal(created.status, 201);
   const room = await created.json();
@@ -159,6 +162,9 @@ try {
   const rejected = once(socket, 'room:error');
   socket.emit('room:join', { roomId: room.roomId, user: { id: 'owner', isOwner: true } });
   await rejected;
+  const assignment = (client, action = 'list', task, activeFileId) =>
+    client.timeout(5000).emitWithAck('assignments:request', { action, task, activeFileId });
+  assert.match((await assignment(socket)).error, /Join this project room/);
 
   const inviteResponse = await call(endpoint + '/invites', owner, {});
   assert.equal(inviteResponse.status, 201);
@@ -177,6 +183,72 @@ try {
   assert.equal(participants[0].isOwner, false);
   assert.equal((await call(endpoint + '/files', guest, { path: 'shared.txt', content: 'Welcome' })).status, 201);
   assert.equal((await call(endpoint + '/download', guest)).status, 200);
+
+  async function joinAs(bearer) {
+    const client = io(origin, { transports: ['websocket'], autoConnect: false, auth: { token: bearer } });
+    clients.push(client);
+    const ready = once(client, 'connect');
+    client.connect();
+    await ready;
+    const roomJoined = once(client, 'room:joined');
+    client.emit('room:join', { roomId: room.roomId });
+    await roomJoined;
+    return client;
+  }
+
+  const leader = await joinAs(owner);
+  const implementation = {
+    title: 'Build jobs API', assigneeId: 'guest', dependsOn: [],
+    paths: ['backend/jobs.py', 'frontend/jobs-data.js'],
+    contract: { method: 'GET', route: '/api/jobs', file: 'backend/jobs.py', response: 'JSON array' },
+    submissionId: 'a'.repeat(32)
+  };
+  assert.match((await assignment(socket, 'save', implementation)).error, /Only the room leader/);
+  const assignmentChanged = once(socket, 'assignments:changed');
+  assert.deepEqual(await assignment(leader, 'save', implementation), { saved: true });
+  await assignmentChanged;
+  assert.deepEqual(await assignment(leader, 'save', implementation), { saved: true });
+  let work = await assignment(leader);
+  assert.equal(work.tasks.length, 1);
+  assert.equal(work.canManage, true);
+  const backendTask = work.tasks[0];
+  assert.deepEqual(await assignment(leader, 'save', {
+    title: 'Connect jobs page', assigneeId: 'owner', paths: ['frontend/'], dependsOn: [backendTask.id]
+  }), { saved: true });
+  work = await assignment(socket);
+  assert.equal(work.canManage, false);
+  const frontendTask = work.tasks[1];
+  assert.ok(work.checks.some(check => check.kind === 'dependency' && check.relatedTaskId === backendTask.id));
+  assert.ok(work.checks.some(check => check.kind === 'import' && check.state === 'waiting' && check.line === 1));
+  assert.ok(work.checks.some(check => check.kind === 'contract' && check.state === 'waiting' && check.file === 'frontend/jobs.js' && check.line === 2));
+  assert.match((await assignment(leader, 'save', { ...backendTask, dependsOn: [frontendTask.id] })).error, /dependency cycle/);
+  assert.match((await assignment(socket, 'status', { id: frontendTask.id, revision: frontendTask.revision, status: 'done' })).error, /Only the assignee/);
+  assert.deepEqual(await assignment(socket, 'status', { id: backendTask.id, revision: backendTask.revision, status: 'done' }), { saved: true });
+  work = await assignment(leader);
+  assert.ok(work.checks.some(check => check.kind === 'import' && check.state === 'issue'));
+  assert.ok(work.checks.some(check => check.kind === 'contract' && check.state === 'issue'));
+  assert.equal(work.checks.some(check => check.kind === 'dependency'), false);
+  assert.equal((await call(endpoint + '/files', guest, { path: 'frontend/jobs-data.js', content: 'export const jobs = [];' })).status, 201);
+  assert.equal((await call(endpoint + '/files', guest, { path: 'backend/jobs.py', content: '@router.get("/different")\ndef jobs():\n    return []' })).status, 201);
+  work = await assignment(leader);
+  assert.deepEqual(work.checks.map(check => check.kind), ['contract']);
+  const routeDoc = new Y.Doc();
+  const routeSync = once(socket, 'yjs:sync-step-2');
+  socket.emit('yjs:sync-step-1', { fileId: 'backend/jobs.py', stateVector: Y.encodeStateVector(routeDoc) });
+  const routeState = await routeSync;
+  Y.applyUpdate(routeDoc, new Uint8Array(routeState.diff));
+  const routeVector = Y.encodeStateVector(routeDoc);
+  const routeText = routeDoc.getText('monaco');
+  routeDoc.transact(() => {
+    routeText.delete(0, routeText.length);
+    routeText.insert(0, '@router.get("/api/jobs")\ndef jobs():\n    return []');
+  });
+  const checkUpdated = once(leader, 'assignments:changed');
+  socket.emit('yjs:update', { fileId: 'backend/jobs.py', generation: routeState.generation, update: Y.encodeStateAsUpdate(routeDoc, routeVector) });
+  await checkUpdated;
+  assert.deepEqual((await assignment(leader)).checks, []);
+  routeDoc.destroy();
+  console.log('Team assignments passed: permissions, dependencies, live import and API checks, resolution, and duplicate-submit protection.');
 
   const recovered = await call(assistant, guest, { ...ask, prompt: 'Try the fallback' });
   assert.equal(recovered.status, 200);
@@ -241,6 +313,10 @@ try {
   const restored = await call(endpoint + '/file-content?path=shared.txt', guest);
   assert.equal(restored.status, 200);
   assert.equal((await restored.json()).content, 'Welcome. Guest edit');
+  const restoredWork = await assignment(await joinAs(guest));
+  assert.equal(restoredWork.tasks.find(task => task.id === backendTask.id).status, 'done');
+  assert.ok(restoredWork.members.some(member => member.id === 'owner'));
+  assert.deepEqual(restoredWork.checks, []);
   console.log('Hosted beta passed: signature and account checks, room access over HTTP and WebSocket, invites, disabled execution, and membership and files after restart.');
 
   await stop();

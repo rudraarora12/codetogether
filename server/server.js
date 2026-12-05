@@ -15,6 +15,8 @@ import { randomBytes } from 'node:crypto';
 import { createHostedAccess, hosted } from './hostedAccess.js';
 import { storageDir as STORAGE_DIR } from './storageConfig.js';
 import { createFileHistory } from './fileHistory.js';
+import { AssignmentError, createRoomAssignments } from './roomAssignments.js';
+import { getIntegrationChecks } from './integrationChecks.js';
 import { AssistantError, createRoomAssistant } from './roomAssistant.js';
 import { ASSISTANT_FILE_BYTES, isAssistantFile } from '../src/services/assistantFiles.js';
 
@@ -98,6 +100,7 @@ app.use(cors(corsOptions));
 
 const ROOMS_FILE = path.join(STORAGE_DIR, 'rooms.json');
 const fileHistory = createFileHistory(STORAGE_DIR);
+const roomAssignments = createRoomAssignments(STORAGE_DIR);
 
 if (!fs.existsSync(STORAGE_DIR)) {
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -231,7 +234,10 @@ function flushFileSave(key) {
   const { roomId, fileId, timer } = pending;
   clearTimeout(timer);
   const doc = fileDocs.get(key);
-  if (doc) writeProjectFile(roomId, fileId, doc.getText('monaco').toString());
+  if (doc) {
+    writeProjectFile(roomId, fileId, doc.getText('monaco').toString());
+    io.to(roomId).emit('assignments:changed');
+  }
   try {
     fileHistory.flush(roomId, fileId);
   } catch (error) {
@@ -936,6 +942,13 @@ io.on('connection', (socket) => {
       roomParticipants.set(roomId, new Map());
     }
     roomParticipants.get(roomId).set(socket.id, currentUser);
+    try {
+      if (roomsStore.has(roomId) && roomAssignments.rememberMember(roomId, currentUser)) {
+        socket.to(roomId).emit('assignments:changed');
+      }
+    } catch (error) {
+      console.warn('[Assignments] Could not record room member:', error.message);
+    }
 
     if (!roomChatHistory.has(roomId)) {
       if (isDatabaseConnected()) {
@@ -969,6 +982,48 @@ io.on('connection', (socket) => {
     });
 
     console.log(`[Socket] ${currentUser.name} (${socket.id}) joined project room ${roomId} (active: ${currentFileId})`);
+  });
+
+  socket.on('assignments:request', (request, reply) => {
+    if (typeof reply !== 'function') return;
+    const roomId = currentRoomId;
+    const actor = hosted ? socket.data.actor : currentUser;
+    if (!actor || !roomsStore.has(roomId) || !access.canAccess(roomId, actor)) {
+      return reply({ error: 'Join this project room to view team assignments.' });
+    }
+    const canManage = access.isOwner(roomId, actor);
+    const { action, task } = request ?? {};
+    try {
+      if (action === 'save' || action === 'status') {
+        if (!task || typeof task !== 'object') throw new AssignmentError('Select a valid assignment.');
+        if (action === 'save') roomAssignments.putTask(roomId, canManage, task);
+        else roomAssignments.setStatus(roomId, actor, canManage, task);
+        io.to(roomId).emit('assignments:changed');
+        return reply({ saved: true });
+      }
+      if (action !== 'list') throw new AssignmentError('Unknown assignment action.');
+      const board = roomAssignments.get(roomId);
+      const files = getFlatFileList(roomId);
+      const sizes = new Map(files.map(file => [file.path, file.size]));
+      const projectRoot = fs.realpathSync(getRoomProjectDir(roomId));
+      const checks = getIntegrationChecks(board.tasks, files, request.activeFileId, fileId => {
+        const maxBytes = 96 * 1024;
+        if (!sizes.has(fileId) || sizes.get(fileId) > maxBytes) return null;
+        try {
+          const filename = path.join(projectRoot, fileId);
+          if (fs.realpathSync(filename) !== filename) return null;
+          const live = fileDocs.get(`${roomId}::${fileId}`)?.getText('monaco').toString();
+          const content = live ?? readProjectFile(roomId, fileId);
+          return Buffer.byteLength(content) <= maxBytes && !content.includes('\0') ? content : null;
+        } catch {
+          return null;
+        }
+      });
+      return reply({ ...board, checks, canManage });
+    } catch (error) {
+      if (!(error instanceof AssignmentError)) console.warn('[Assignments] Request failed:', error.message);
+      return reply({ error: error instanceof AssignmentError ? error.message : 'Could not load or save team assignments.' });
+    }
   });
 
   // 2. Active file change awareness (so teammates see who is editing which file)

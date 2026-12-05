@@ -8,9 +8,11 @@ import {
   Crown,
   Send,
   Sparkles,
-  FileCode
+  FileCode,
+  ClipboardList
 } from 'lucide-react';
 import { useRoom } from '../context/RoomContext';
+import AssignmentsPanel from './AssignmentsPanel';
 
 export default function RightSidebar({ onOpenInvite }) {
   const { 
@@ -47,7 +49,7 @@ export default function RightSidebar({ onOpenInvite }) {
         <div className="flex items-center space-x-1">
           <button
             onClick={() => setActiveTeamTab('chat')}
-            className={`px-3 py-1.5 rounded-lg flex items-center space-x-1.5 font-medium transition-colors ${
+            className={`px-2 py-1.5 rounded-lg flex items-center space-x-1.5 font-medium transition-colors ${
               activeTeamTab === 'chat'
                 ? 'bg-gray-800 text-cyan-300 shadow-sm'
                 : 'text-gray-400 hover:text-gray-200'
@@ -64,7 +66,7 @@ export default function RightSidebar({ onOpenInvite }) {
 
           <button
             onClick={() => setActiveTeamTab('collaborators')}
-            className={`px-3 py-1.5 rounded-lg flex items-center space-x-1.5 font-medium transition-colors ${
+            className={`px-2 py-1.5 rounded-lg flex items-center space-x-1.5 font-medium transition-colors ${
               activeTeamTab === 'collaborators'
                 ? 'bg-gray-800 text-cyan-300 shadow-sm'
                 : 'text-gray-400 hover:text-gray-200'
@@ -75,6 +77,18 @@ export default function RightSidebar({ onOpenInvite }) {
             <span className="text-[9px] bg-emerald-600 text-white rounded-full px-1.5 py-0.2 font-bold">
               {collaborators.length}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTeamTab('assignments')}
+            aria-label="Open team assignments"
+            aria-pressed={activeTeamTab === 'assignments'}
+            className={`flex items-center gap-1 rounded-lg px-2 py-1.5 font-medium transition-colors ${
+              activeTeamTab === 'assignments' ? 'bg-gray-800 text-white shadow-sm' : 'text-gray-400 hover:text-gray-200'
+            }`}
+          >
+            <ClipboardList size={14} />
+            Work
           </button>
         </div>
 
@@ -87,6 +101,8 @@ export default function RightSidebar({ onOpenInvite }) {
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {activeTeamTab === 'assignments' && <AssignmentsPanel />}
 
       {/* Tab 1: Live Chat */}
       {activeTeamTab === 'chat' && (

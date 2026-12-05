@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Folder, 
   FolderOpen, 
@@ -46,6 +46,16 @@ export default function FileExplorer() {
   const [searchFilter, setSearchFilter] = useState('');
   const [activeMenuPath, setActiveMenuPath] = useState(null);
   const [deleteConfirmPath, setDeleteConfirmPath] = useState(null);
+
+  useEffect(() => {
+    if (!activeFileId?.includes('/')) return;
+    const parts = activeFileId.split('/');
+    const ancestors = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'));
+    setExpandedFolders(previous => ancestors.every(folder => previous[folder]) ? previous : {
+      ...previous,
+      ...Object.fromEntries(ancestors.map(folder => [folder, true]))
+    });
+  }, [activeFileId]);
 
   const toggleFolder = (folderPath) => {
     setExpandedFolders(prev => ({ ...prev, [folderPath]: !prev[folderPath] }));

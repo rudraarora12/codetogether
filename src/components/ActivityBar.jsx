@@ -4,6 +4,7 @@ import {
   Search, 
   MessageSquare, 
   Users, 
+  ClipboardList,
   Settings, 
   Play, 
   Square,
@@ -14,6 +15,8 @@ import {
   Globe
 } from 'lucide-react';
 import { useRoom } from '../context/RoomContext';
+
+const teamTabs = new Set(['chat', 'collaborators', 'assignments']);
 
 export default function ActivityBar({ onOpenInvite, onOpenSettings }) {
   const { 
@@ -39,7 +42,7 @@ export default function ActivityBar({ onOpenInvite, onOpenSettings }) {
   } = useRoom();
 
   const handleTabClick = (tabKey) => {
-    if (tabKey === 'chat' || tabKey === 'collaborators') {
+    if (teamTabs.has(tabKey)) {
       setIsChatOpen(!isChatOpen || activeTeamTab !== tabKey);
       setActiveTeamTab(tabKey);
       if (tabKey === 'chat') setUnreadChatCount(0);
@@ -69,7 +72,8 @@ export default function ActivityBar({ onOpenInvite, onOpenSettings }) {
       icon: MessageSquare,
       badge: unreadChatCount > 0 ? unreadChatCount : null,
       badgeColor: 'bg-indigo-500'
-    }
+    },
+    { key: 'assignments', label: 'Team Assignments', icon: ClipboardList }
   ];
 
   const isRunning = runStatus === 'running' || runStatus === 'building';
@@ -80,7 +84,7 @@ export default function ActivityBar({ onOpenInvite, onOpenSettings }) {
       <div className="flex-1 flex flex-col items-center space-y-1 w-full">
         {navItems.map((item) => {
           const Icon = item.icon;
-          const teamItem = item.key === 'chat' || item.key === 'collaborators';
+          const teamItem = teamTabs.has(item.key);
           const isActive = teamItem ? isChatOpen && activeTeamTab === item.key : isSidebarOpen && activeSidebarTab === item.key;
           return (
             <button
