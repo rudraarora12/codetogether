@@ -14,6 +14,7 @@ import InviteModal from '../components/InviteModal';
 import SettingsModal from '../components/SettingsModal';
 import FileHistoryModal from '../components/FileHistoryModal';
 import ProjectAssistantModal from '../components/ProjectAssistantModal';
+import AssignmentPopup from '../components/AssignmentPopup';
 import { getBackendUrl, hostedBeta } from '../services/config';
 import { apiFetch } from '../services/apiFetch';
 
@@ -67,6 +68,7 @@ function FullProjectEditorWorkspace() {
         onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenAssistant={() => setIsAssistantOpen(true)}
       />
+      <AssignmentPopup />
 
       {/* 2. Main Collaborative IDE Body */}
       <div className="relative flex-1 flex overflow-hidden min-h-0">

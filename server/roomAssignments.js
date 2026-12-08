@@ -110,7 +110,7 @@ export function createRoomAssignments(storageDir) {
     const current = input.id ? board.tasks.find(task => task.id === input.id) : null;
     const newId = !input.id && typeof input.submissionId === 'string' && /^[a-f0-9]{32}$/.test(input.submissionId)
       ? input.submissionId : null;
-    if (newId && board.tasks.some(task => task.id === newId)) return board;
+    if (newId && board.tasks.some(task => task.id === newId)) return [];
     if (input.id && !current) throw new AssignmentError('This task is no longer available.');
     if (current && current.revision !== input.revision) throw new AssignmentError('This task changed. Reopen it and try again.');
     if (!current && board.tasks.length >= 100) throw new AssignmentError('This room has reached its 100-task limit.');
@@ -131,7 +131,13 @@ export function createRoomAssignments(storageDir) {
       revision: (current?.revision ?? 0) + 1
     };
     const tasks = current ? board.tasks.map(item => item.id === id ? task : item) : [...board.tasks, task];
-    return save(roomId, { ...board, tasks });
+    const reassigned = current?.assigneeId !== task.assigneeId;
+    const notices = reassigned ? [
+      ...(board.notices ?? []).filter(notice => notice.taskId !== id),
+      { id: randomUUID(), taskId: id, assigneeId: task.assigneeId }
+    ] : board.notices;
+    save(roomId, { ...board, tasks, notices });
+    return reassigned ? [current?.assigneeId, task.assigneeId].filter(Boolean) : [];
   }
 
   function setStatus(roomId, actor, owner, input = {}) {
@@ -148,5 +154,21 @@ export function createRoomAssignments(storageDir) {
     return save(roomId, { ...board, tasks });
   }
 
-  return { get, rememberMember, putTask, setStatus };
+  function getNotices(roomId, actorId) {
+    const board = get(roomId);
+    const tasks = new Map(board.tasks.map(task => [task.id, task]));
+    return (board.notices ?? []).filter(notice => notice.assigneeId === actorId).flatMap(notice => {
+      const task = tasks.get(notice.taskId);
+      return task?.assigneeId === actorId ? [{ id: notice.id, taskId: task.id, title: task.title }] : [];
+    });
+  }
+
+  function dismissNotice(roomId, actorId, noticeId) {
+    const board = get(roomId);
+    const previous = board.notices ?? [];
+    const notices = previous.filter(notice => notice.id !== noticeId || notice.assigneeId !== actorId);
+    if (notices.length !== previous.length) save(roomId, { ...board, notices });
+  }
+
+  return { get, rememberMember, putTask, setStatus, getNotices, dismissNotice };
 }

@@ -318,6 +318,16 @@ const assistant = createRoomAssistant({
 // Connected Room Participants: roomId -> Map<socketId, { user, activeFileId, joinedAt }>
 const roomParticipants = new Map();
 
+function notifyAssignmentRecipients(roomId, recipients) {
+  if (recipients.length === 0) return;
+  const pending = new Map();
+  for (const [socketId, participant] of roomParticipants.get(roomId) ?? []) {
+    if (!recipients.includes(participant.id)) continue;
+    if (!pending.has(participant.id)) pending.set(participant.id, roomAssignments.getNotices(roomId, participant.id));
+    io.sockets.sockets.get(socketId)?.emit('assignments:notices', pending.get(participant.id));
+  }
+}
+
 // Chat message history per room: roomId -> Array<ChatMessage>
 const roomChatHistory = new Map();
 
@@ -966,13 +976,20 @@ io.on('connection', (socket) => {
     const participants = Array.from(roomParticipants.get(roomId).values());
     const runStatus = getProjectExecutionStatus(roomId);
     const chatHistory = roomChatHistory.get(roomId) || [];
+    let assignmentNotices = [];
+    try {
+      if (roomsStore.has(roomId)) assignmentNotices = roomAssignments.getNotices(roomId, currentUser.id);
+    } catch (error) {
+      console.warn('[Assignments] Could not load assignment notices:', error.message);
+    }
 
     // Send full room state to the newly joined client
     socket.emit('room:joined', {
       roomId,
       participants,
       runStatus,
-      chatHistory
+      chatHistory,
+      assignmentNotices
     });
 
     // Notify other peers in room
@@ -992,14 +1009,21 @@ io.on('connection', (socket) => {
       return reply({ error: 'Join this project room to view team assignments.' });
     }
     const canManage = access.isOwner(roomId, actor);
-    const { action, task } = request ?? {};
+    const { action, task, noticeId } = request ?? {};
     try {
       if (action === 'save' || action === 'status') {
         if (!task || typeof task !== 'object') throw new AssignmentError('Select a valid assignment.');
-        if (action === 'save') roomAssignments.putTask(roomId, canManage, task);
-        else roomAssignments.setStatus(roomId, actor, canManage, task);
+        if (action === 'save') {
+          notifyAssignmentRecipients(roomId, roomAssignments.putTask(roomId, canManage, task));
+        } else roomAssignments.setStatus(roomId, actor, canManage, task);
         io.to(roomId).emit('assignments:changed');
         return reply({ saved: true });
+      }
+      if (action === 'dismiss-notice') {
+        if (typeof noticeId !== 'string') throw new AssignmentError('Select a valid assignment notification.');
+        roomAssignments.dismissNotice(roomId, actor.id, noticeId);
+        notifyAssignmentRecipients(roomId, [actor.id]);
+        return reply({ dismissed: true });
       }
       if (action !== 'list') throw new AssignmentError('Unknown assignment action.');
       const board = roomAssignments.get(roomId);
@@ -1019,7 +1043,7 @@ io.on('connection', (socket) => {
           return null;
         }
       });
-      return reply({ ...board, checks, canManage });
+      return reply({ members: board.members, tasks: board.tasks, checks, canManage });
     } catch (error) {
       if (!(error instanceof AssignmentError)) console.warn('[Assignments] Request failed:', error.message);
       return reply({ error: error instanceof AssignmentError ? error.message : 'Could not load or save team assignments.' });

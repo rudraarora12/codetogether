@@ -199,8 +199,13 @@ export function createCollaborationSession(roomId, user, options = {}) {
     fileDocs.forEach((entry, fileId) => requestFileSync(fileId, entry));
     options.onRoomJoined?.(data);
     options.onParticipantsUpdate?.(data.participants || []);
+    options.onAssignmentNotices?.(data.assignmentNotices ?? []);
     if (data.runStatus) options.onProjectStatus?.(data.runStatus);
     if (data.chatHistory) options.onChatHistory?.(data.chatHistory);
+  });
+
+  socket.on('assignments:notices', notices => {
+    options.onAssignmentNotices?.(notices);
   });
 
   socket.on('room:peer-joined', (data) => {

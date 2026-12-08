@@ -74,6 +74,8 @@ export function RoomProvider({ roomId = 'room-default', guest, children }) {
   // 6. UI Panels
   const [activeSidebarTab, setActiveSidebarTab] = useState('explorer');
   const [activeTeamTab, setActiveTeamTab] = useState('chat');
+  const [assignmentNotices, setAssignmentNotices] = useState([]);
+  const [assignmentTarget, setAssignmentTarget] = useState(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => window.innerWidth >= 900);
   const [isChatOpen, setIsChatOpen] = useState(() => window.innerWidth >= 1100);
   const [isTerminalOpen, setIsTerminalOpen] = useState(() => window.innerHeight >= 650);
@@ -195,11 +197,14 @@ export function RoomProvider({ roomId = 'room-default', guest, children }) {
   // -------------------------------------------------------------
   useEffect(() => {
     setConnectionStatus('connecting');
+    setAssignmentNotices([]);
+    setAssignmentTarget(null);
     setFileSync(new Map());
     const session = createCollaborationSession(roomId, user, {
       isOwner,
       initialFileId: activeFileId,
       onConnectionStatus: setConnectionStatus,
+      onAssignmentNotices: setAssignmentNotices,
       onFileSync: (fileId, status) => {
         setFileSync(previous => new Map(previous).set(fileId, status));
       },
@@ -587,6 +592,9 @@ export function RoomProvider({ roomId = 'room-default', guest, children }) {
         setActiveSidebarTab,
         activeTeamTab,
         setActiveTeamTab,
+        assignmentNotices,
+        assignmentTarget,
+        setAssignmentTarget,
         isSidebarOpen,
         setIsSidebarOpen,
         isChatOpen,

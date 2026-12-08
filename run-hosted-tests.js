@@ -192,11 +192,10 @@ try {
     await ready;
     const roomJoined = once(client, 'room:joined');
     client.emit('room:join', { roomId: room.roomId });
-    await roomJoined;
-    return client;
+    return { client, data: await roomJoined };
   }
 
-  const leader = await joinAs(owner);
+  const { client: leader } = await joinAs(owner);
   const implementation = {
     title: 'Build jobs API', assigneeId: 'guest', dependsOn: [],
     paths: ['backend/jobs.py', 'frontend/jobs-data.js'],
@@ -204,11 +203,20 @@ try {
     submissionId: 'a'.repeat(32)
   };
   assert.match((await assignment(socket, 'save', implementation)).error, /Only the room leader/);
+  const leaderNotices = [];
+  leader.on('assignments:notices', notices => leaderNotices.push(notices));
+  const teammateNotices = [];
+  socket.on('assignments:notices', notices => teammateNotices.push(notices));
+  const teammateNotified = once(socket, 'assignments:notices');
   const assignmentChanged = once(socket, 'assignments:changed');
   assert.deepEqual(await assignment(leader, 'save', implementation), { saved: true });
   await assignmentChanged;
+  const [teammateNotice] = await teammateNotified;
+  assert.equal(teammateNotice.title, implementation.title);
+  assert.deepEqual(leaderNotices, []);
   assert.deepEqual(await assignment(leader, 'save', implementation), { saved: true });
   let work = await assignment(leader);
+  assert.equal('notices' in work, false);
   assert.equal(work.tasks.length, 1);
   assert.equal(work.canManage, true);
   const backendTask = work.tasks[0];
@@ -216,6 +224,7 @@ try {
     title: 'Connect jobs page', assigneeId: 'owner', paths: ['frontend/'], dependsOn: [backendTask.id]
   }), { saved: true });
   work = await assignment(socket);
+  assert.equal(teammateNotices.length, 1);
   assert.equal(work.canManage, false);
   const frontendTask = work.tasks[1];
   assert.ok(work.checks.some(check => check.kind === 'dependency' && check.relatedTaskId === backendTask.id));
@@ -313,10 +322,29 @@ try {
   const restored = await call(endpoint + '/file-content?path=shared.txt', guest);
   assert.equal(restored.status, 200);
   assert.equal((await restored.json()).content, 'Welcome. Guest edit');
-  const restoredWork = await assignment(await joinAs(guest));
+  const restoredGuest = await joinAs(guest);
+  assert.deepEqual(restoredGuest.data.assignmentNotices, [teammateNotice]);
+  const restoredWork = await assignment(restoredGuest.client);
   assert.equal(restoredWork.tasks.find(task => task.id === backendTask.id).status, 'done');
   assert.ok(restoredWork.members.some(member => member.id === 'owner'));
   assert.deepEqual(restoredWork.checks, []);
+  const restoredLeader = await joinAs(owner);
+  const dismiss = (client, noticeId) => client.timeout(5000).emitWithAck('assignments:request', { action: 'dismiss-notice', noticeId });
+  assert.deepEqual(await dismiss(restoredLeader.client, teammateNotice.id), { dismissed: true });
+  const guestSecondTab = await joinAs(guest);
+  assert.deepEqual(guestSecondTab.data.assignmentNotices, [teammateNotice]);
+  const clearedOtherTab = once(guestSecondTab.client, 'assignments:notices');
+  assert.deepEqual(await dismiss(restoredGuest.client, teammateNotice.id), { dismissed: true });
+  assert.deepEqual(await clearedOtherTab, []);
+
+  restoredGuest.client.disconnect();
+  guestSecondTab.client.disconnect();
+  assert.deepEqual(await assignment(restoredLeader.client, 'save', {
+    ...frontendTask, assigneeId: 'guest'
+  }), { saved: true });
+  const receivedOnJoin = await joinAs(guest);
+  assert.deepEqual(receivedOnJoin.data.assignmentNotices.map(notice => notice.taskId), [frontendTask.id]);
+  console.log('Assignment notifications passed: recipient-only delivery, retry deduplication, offline catch-up, and dismissal across tabs.');
   console.log('Hosted beta passed: signature and account checks, room access over HTTP and WebSocket, invites, disabled execution, and membership and files after restart.');
 
   await stop();

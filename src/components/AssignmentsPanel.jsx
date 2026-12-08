@@ -19,7 +19,10 @@ async function requestAssignments(socket, request) {
 }
 
 export default function AssignmentsPanel() {
-  const { user, files, activeFileId, openFile, setActiveSidebarTab, setIsSidebarOpen, sessionRef, connectionStatus } = useRoom();
+  const {
+    user, files, activeFileId, openFile, setActiveSidebarTab, setIsSidebarOpen, sessionRef, connectionStatus,
+    assignmentTarget, setAssignmentTarget
+  } = useRoom();
   const [board, setBoard] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -63,8 +66,20 @@ export default function AssignmentsPanel() {
   }, [activeFileId, connectionStatus, files, reload, sessionRef]);
 
   useEffect(() => {
-    if (focusedTask && view === 'team') document.getElementById('assignment-' + focusedTask.id)?.scrollIntoView({ block: 'nearest' });
-  }, [focusedTask, view]);
+    if (!assignmentTarget) return;
+    setView('mine');
+    setFocusedTask(assignmentTarget);
+    setAssignmentTarget(null);
+  }, [assignmentTarget, setAssignmentTarget]);
+
+  useEffect(() => {
+    if (!focusedTask) return;
+    const task = document.getElementById('assignment-' + focusedTask.id);
+    if (!task) return;
+    task.scrollIntoView({ block: 'nearest' });
+    task.focus({ preventScroll: true });
+    setFocusedTask(null);
+  }, [focusedTask, view, board]);
 
   async function save(action, task) {
     await requestAssignments(sessionRef.current?.socket, { action, task });
@@ -152,7 +167,7 @@ export default function AssignmentsPanel() {
       {tasks.map(task => {
         const canUpdate = board.canManage || task.assigneeId === user?.id;
         return (
-          <article key={task.id} id={'assignment-' + task.id} className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-900/40 p-2.5">
+          <article key={task.id} id={'assignment-' + task.id} tabIndex={-1} className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-900/40 p-2.5 focus:outline focus:outline-1 focus:outline-neutral-400">
             <div className="flex items-start justify-between gap-2">
               <h3 className="min-w-0 break-words font-semibold text-white">{task.title}</h3>
               {board.canManage && <button type="button" className={smallButton} disabled={disconnected} onClick={() => setEditing(task)}>Edit</button>}
